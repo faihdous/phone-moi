@@ -7,7 +7,6 @@
 
   <title>دليل أرقام الموظفين</title>
 
-  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -611,6 +610,8 @@
         flex: 1;
       }
     }
+    .admin-header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    .users-link { text-decoration: none; display: inline-flex; align-items: center; }
   </style>
 </head>
 
@@ -670,8 +671,8 @@
     <div class="admin-login-box" id="adminLoginBox">
       <h2>دخول الإدارة</h2>
 
-      <input id="adminEmail" type="email" placeholder="البريد الإلكتروني">
-      <input id="adminPassword" type="password" placeholder="كلمة المرور">
+      <input id="adminEmail" type="text" placeholder="اسم المستخدم" autocomplete="username" dir="ltr">
+      <input id="adminPassword" type="password" placeholder="كلمة المرور" autocomplete="current-password" dir="ltr">
 
       <button id="adminLoginButton" type="button">
         تسجيل دخول المشرف
@@ -685,9 +686,12 @@
       <div class="admin-panel-header">
         <h2>لوحة إدارة الموظفين</h2>
 
-        <button id="adminLogoutButton" type="button" class="logout-button">
-          تسجيل الخروج
-        </button>
+        <div class="admin-header-actions">
+          <a href="users.html" class="logout-button users-link">كلمات السر</a>
+          <button id="adminLogoutButton" type="button" class="logout-button">
+            تسجيل الخروج
+          </button>
+        </div>
       </div>
 
       <h3>إضافة موظف يدويًا</h3>
@@ -756,22 +760,14 @@
     دليل أرقام الموظفين - الإدارة العامة للجنسية ووثائق السفر الكويتية
   </footer>
 
+  <script src="api.js"></script>
   <script>
-    const SUPABASE_URL = "https://hxdpfrnxawhyanjwvlmv.supabase.co";
-    const SUPABASE_ANON_KEY = "sb_publishable_TLic-BebUrdemyOnDcKnnQ_MnlLJjgH";
-    const TABLE_NAME = "employees";
-
-    const supabaseClient = window.supabase.createClient(
-      SUPABASE_URL,
-      SUPABASE_ANON_KEY
-    );
 
     const searchInput = document.getElementById("searchInput");
     const searchButton = document.getElementById("searchButton");
     const contactsList = document.getElementById("contactsList");
     const emptyMessage = document.getElementById("emptyMessage");
 
-    let allContacts = [];
 
     function safe(value) {
       return value === null || value === undefined ? "" : String(value).trim();
@@ -924,41 +920,30 @@
       });
     }
 
-    async function loadContacts() {
-      try {
-        const { data, error } = await supabaseClient
-          .from(TABLE_NAME)
-          .select("*");
-
-        if (error) throw error;
-
-        allContacts = data || [];
-      } catch (error) {
-        console.error(error);
-
-        showMessage(
-          "تعذر تحميل البيانات من Supabase.<br>تأكد من صلاحية قراءة جدول employees.",
-          "error"
-        );
-      }
-    }
+    // البحث صار من السيرفر، فما نحمّل الدليل كامل
+    async function loadContacts() {}
 
     // ✅ تم التعديل: البحث يشمل الاسم + المسمى الوظيفي
-    function searchContacts() {
-      const search = normalizeText(searchInput.value);
+    async function searchContacts() {
+      const search = normalizeText(searchInput.value).trim();
 
       if (!search) {
         showMessage("اكتب الاسم أو المسمى الوظيفي ثم اضغط بحث");
         return;
       }
 
-      const results = allContacts.filter(contact => {
-        const nameOk = normalizeText(getName(contact)).includes(search);
-        const jobOk = normalizeText(getJobTitle(contact)).includes(search);
-        return nameOk || jobOk;
-      });
+      if (search.length < 2) {
+        showMessage("اكتب حرفين على الأقل");
+        return;
+      }
 
-      displayContacts(results);
+      try {
+        const data = await API.get("/api/search?q=" + encodeURIComponent(searchInput.value.trim()));
+        displayContacts(data.results || []);
+      } catch (error) {
+        console.error(error);
+        showMessage(escapeHtml(error.message || "تعذر البحث"), "error");
+      }
     }
 
     searchButton.addEventListener("click", searchContacts);
@@ -1018,29 +1003,13 @@
       adminMessage.style.color = error ? "#a52626" : "#071d35";
     }
 
-    async function isCurrentUserAdmin(user) {
-      if (!user) return false;
-
-      const { data, error } = await supabaseClient
-        .from("admin_users")
-        .select("user_id,is_admin")
-        .eq("user_id", user.id)
-        .eq("is_admin", true)
-        .maybeSingle();
-
-      if (error) {
-        console.error("Admin check error:", error);
-        return false;
-      }
-
-      return !!data;
-    }
-
     async function checkAdminSession() {
-      const { data } = await supabaseClient.auth.getSession();
-
-      if (data.session && await isCurrentUserAdmin(data.session.user)) {
+      if (!API.token()) return;
+      try {
+        await API.get("/api/me");
         showAdminPanel();
+      } catch (e) {
+        API.logout();
       }
     }
 
@@ -1054,41 +1023,31 @@
     }
 
     adminLoginButton.addEventListener("click", async () => {
-      const email = adminEmail.value.trim();
+      const username = adminEmail.value.trim();
       const password = adminPassword.value;
 
-      if (!email || !password) {
-        adminLoginMessage.textContent = "اكتب البريد الإلكتروني وكلمة المرور";
+      if (!username || !password) {
+        adminLoginMessage.textContent = "اكتب اسم المستخدم وكلمة المرور";
         return;
       }
 
       adminLoginMessage.textContent = "جاري تسجيل الدخول...";
 
-      const { data, error } = await supabaseClient.auth.signInWithPassword({
-        email,
-        password
-      });
-
-      if (error) {
-        console.error("Login error:", error);
-        adminLoginMessage.textContent = "البريد الإلكتروني أو كلمة المرور غير صحيحة";
+      try {
+        await API.login(username, password);
+      } catch (error) {
+        adminLoginMessage.textContent = error.message || "اسم المستخدم أو كلمة المرور غير صحيحة";
         return;
       }
 
-      const admin = await isCurrentUserAdmin(data.user);
-
-      if (!admin) {
-        await supabaseClient.auth.signOut();
-        adminLoginMessage.textContent = "هذا الحساب ليس لديه صلاحية مشرف";
-        return;
-      }
+      adminPassword.value = "";
 
       adminLoginMessage.textContent = "";
       showAdminPanel();
     });
 
     adminLogoutButton.addEventListener("click", async () => {
-      await supabaseClient.auth.signOut();
+      API.logout();
 
       adminPanel.style.display = "none";
       adminLoginBox.style.display = "block";
@@ -1101,14 +1060,8 @@
 
     async function loadAdminEmployees() {
       try {
-        const { data, error } = await supabaseClient
-          .from(TABLE_NAME)
-          .select("*")
-          .order("id", { ascending: false });
-
-        if (error) throw error;
-
-        adminEmployees = data || [];
+        const data = await API.get("/api/admin/employees");
+        adminEmployees = data.employees || [];
         displayAdminEmployees(adminEmployees);
       } catch (error) {
         console.error(error);
@@ -1187,28 +1140,15 @@
         return;
       }
 
-      let result;
-
-      if (employeeId.value) {
-        result = await supabaseClient
-          .from(TABLE_NAME)
-          .update(employeeData)
-          .eq("id", employeeId.value);
-      } else {
-        result = await supabaseClient
-          .from(TABLE_NAME)
-          .insert(employeeData);
-      }
-
-      if (result.error) {
-        console.error(result.error);
-
-        showAdminMessage(
-          result.error.message ||
-          "حدث خطأ أثناء حفظ البيانات",
-          true
-        );
-
+      try {
+        if (employeeId.value) {
+          await API.put("/api/admin/employees/" + encodeURIComponent(employeeId.value), employeeData);
+        } else {
+          await API.post("/api/admin/employees", employeeData);
+        }
+      } catch (error) {
+        console.error(error);
+        showAdminMessage(error.message || "حدث خطأ أثناء حفظ البيانات", true);
         return;
       }
 
@@ -1252,19 +1192,11 @@
         return;
       }
 
-      const { error } = await supabaseClient
-        .from(TABLE_NAME)
-        .delete()
-        .eq("id", id);
-
-      if (error) {
+      try {
+        await API.del("/api/admin/employees/" + encodeURIComponent(id));
+      } catch (error) {
         console.error(error);
-
-        showAdminMessage(
-          error.message || "تعذر حذف الموظف",
-          true
-        );
-
+        showAdminMessage(error.message || "تعذر حذف الموظف", true);
         return;
       }
 
@@ -1281,12 +1213,7 @@
       try {
         showAdminMessage("جارٍ مسح جميع الأرقام...");
 
-        const { error } = await supabaseClient
-          .from(TABLE_NAME)
-          .delete()
-          .gt("id", 0);
-
-        if (error) throw error;
+        await API.del("/api/admin/employees");
 
         showAdminMessage("تم مسح جميع الأرقام بنجاح");
 
@@ -1381,19 +1308,11 @@
           return;
         }
 
-        const { error } = await supabaseClient
-          .from(TABLE_NAME)
-          .insert(employees);
-
-        if (error) {
+        try {
+          await API.post("/api/admin/employees/bulk", { employees });
+        } catch (error) {
           console.error(error);
-
-          showAdminMessage(
-            error.message ||
-            "حدث خطأ أثناء رفع ملف CSV",
-            true
-          );
-
+          showAdminMessage(error.message || "حدث خطأ أثناء رفع ملف CSV", true);
           return;
         }
 

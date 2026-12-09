@@ -1,0 +1,49 @@
+# تطبيق دليل الأرقام على TrueNAS (Custom App باسم phone)
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    env_file: /mnt/MOIDATA/phone/db.env
+    volumes:
+      - /mnt/MOIDATA/phone/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U phone"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+  app:
+    image: node:22-alpine
+    restart: unless-stopped
+    user: "950:950"
+    working_dir: /src/server
+    command: ["sh", "-c", "npm ci --omit=dev --no-audit --no-fund && exec node index.js"]
+    env_file: /mnt/MOIDATA/phone/db.env
+    environment:
+      DB_HOST: db
+      DB_USER: phone
+      DB_NAME: phone
+      PUBLIC_DIR: /src
+      DATA_DIR: /data
+      HOME: /tmp
+      NODE_ENV: production
+    volumes:
+      - /mnt/MOIDATA/phone/src:/src
+      - /mnt/MOIDATA/phone/app:/data
+    ports:
+      - "8081:8080"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  # الرابط العام عن طريق Tailscale Funnel
+  # سكربت التشغيل في /mnt/MOIDATA/phone/tailscale/config/start.sh (نسخة في truenas/tailscale-start.sh)
+  tailscale:
+    image: tailscale/tailscale:stable
+    restart: unless-stopped
+    hostname: phone
+    entrypoint: ["sh", "-c", "sh /config/start.sh 2>&1 | tee -a /var/lib/tailscale/boot.log"]
+    volumes:
+      - /mnt/MOIDATA/phone/tailscale/state:/var/lib/tailscale
+      - /mnt/MOIDATA/phone/tailscale/config:/config:ro
+    depends_on:
+      - app
